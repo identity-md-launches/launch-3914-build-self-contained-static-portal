@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { getAddress, isAddress, parseEventLogs, type Address, type Hex } from "viem";
 import { useConnection } from "wagmi";
 import { homecomingAbi } from "../abi";
@@ -18,10 +18,24 @@ export function Claim({ subject, onSubject, onSeat }: Props) {
   const { address, isConnected, chainId } = useConnection();
   const { openSheet } = useWalletSheet();
   const claims = useAccountClaims(subject);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [seen, setSeen] = useState<{ subject?: Address; address?: Address }>({});
+  const show = (next: Address) => { setText(next); setError(""); onSubject(next); };
+
+  // A new address in view, or a newly connected wallet, replaces whatever was typed.
+  if (seen.subject !== subject || seen.address !== address) {
+    setSeen({ subject, address });
+    const next = address !== seen.address && address ? address : subject !== seen.subject ? subject : undefined;
+    if (next) { setText(next); setError(""); }
+  }
+  // Once the field differs from the address below it, that result no longer answers the field.
+  const edited = !!subject && text.trim().toLowerCase() !== subject.toLowerCase();
   const isOwn = same(subject, address);
   const proofs = { individual: subject && findProof("individual", subject), organisation: subject && findProof("organisation", subject) };
   const listed = !!(proofs.individual || proofs.organisation);
-  const claimable = !!claims.data && ((!!proofs.individual && !claims.data.individual) || (!!proofs.organisation && !claims.data.organisation));
+  const testOnly = listed && !same(subject, proofFile.zerothHolder);
+  const claimable = !!claims.data && !claims.isError && ((!!proofs.individual && !claims.data.individual) || (!!proofs.organisation && !claims.data.organisation));
 
   return (
     <section id="claim" className="panel" aria-labelledby="claim-title">
@@ -29,7 +43,10 @@ export function Claim({ subject, onSubject, onSeat }: Props) {
       <p className="measure">An address can claim one seat from each list it is on. Your proof is looked up here, in the page, and matched for you.</p>
 
       <div className="split split-claim">
-        <AddressForm subject={subject} onSubject={onSubject} />
+        <AddressForm
+          subject={edited ? undefined : subject} text={text} error={error} onSubject={show} onError={setError}
+          onText={(next) => { setText(next); setError(""); }}
+        />
 
         <div className="result">
           {!subject ? (
@@ -40,40 +57,46 @@ export function Claim({ subject, onSubject, onSeat }: Props) {
             </>
           ) : (
             <>
-              <h3>{isOwn ? "Your wallet" : "Address"} <span className="address" title={subject}>{shortAddress(subject)}</span></h3>
+              <h3>{edited ? "Address not checked" : <>{isOwn ? "Your wallet" : "Address"} <span className="address" title={subject}>{shortAddress(subject)}</span></>}</h3>
               <p role="status">
-                {!listed ? "This address is on neither Sepolia test list, so it cannot claim."
+                {edited ? "Check the address to see its claims."
+                  : !listed ? "This address is on neither Sepolia test list, so it cannot claim."
                   : proofs.individual && proofs.organisation ? "On both lists: two claims, one per pool."
                   : `On the ${proofs.individual ? "individuals" : "organisations"} list: one claim.`}
               </p>
 
-              {(["individual", "organisation"] as const).map((pool) => (
-                <PoolClaim
-                  key={`${pool}-${subject}`}
-                  pool={pool}
-                  account={subject}
-                  proof={proofs[pool]}
-                  claimed={claims.data?.[pool]}
-                  failed={claims.isError}
-                  canSign={isOwn && chainId === sepolia.id}
-                  onSeat={onSeat}
-                />
-              ))}
+              {/* Hidden, not removed, while the field is edited: a claim in progress keeps its status. */}
+              <div className="result" hidden={edited}>
+                {(["individual", "organisation"] as const).map((pool) => (
+                  <PoolClaim
+                    key={`${pool}-${subject}`}
+                    pool={pool}
+                    account={subject}
+                    proof={proofs[pool]}
+                    claimed={claims.isError ? undefined : claims.data?.[pool]}
+                    failed={claims.isError}
+                    testOnly={testOnly && !isOwn}
+                    canSign={isOwn && chainId === sepolia.id}
+                    onSeat={onSeat}
+                  />
+                ))}
 
-              {claims.isError && (
-                <p className="notice notice-error" role="alert">
-                  Unable to read claim status. <button type="button" className="btn btn-small" onClick={() => claims.refetch()}>Try again</button>
-                </p>
-              )}
-              {claimable && !isConnected && <button type="button" className="btn btn-primary" onClick={openSheet}>Connect this wallet to claim</button>}
-              {claimable && isConnected && !isOwn && (
+                {claims.isError && (
+                  <p className="notice notice-error" role="alert">
+                    Unable to read claim status. <button type="button" className="btn btn-small" onClick={() => claims.refetch()}>Try again</button>
+                  </p>
+                )}
+                {testOnly && !isOwn && <p className="notice">Test address only. The proof is valid, but this wallet has no published key.</p>}
+                {claimable && !testOnly && !isConnected && <button type="button" className="btn btn-primary" onClick={openSheet}>Connect this wallet to claim</button>}
+                {claimable && isOwn && chainId !== sepolia.id && (
+                  <div className="notice"><p>Your wallet is on another network.</p><SwitchButton /></div>
+                )}
+              </div>
+              {address && (edited || !isOwn) && (
                 <p className="notice">
-                  Only this address can use its proof. You are connected as {shortAddress(address!)}.{" "}
-                  <button type="button" className="btn btn-small" onClick={() => onSubject(address!)}>Show my wallet</button>
+                  {claimable && !edited && "Only this address can use its proof. "}Connected as {shortAddress(address)}.{" "}
+                  <button type="button" className="btn btn-small" onClick={() => show(address)}>Show my wallet</button>
                 </p>
-              )}
-              {claimable && isOwn && chainId !== sepolia.id && (
-                <div className="notice"><p>Your wallet is on another network.</p><SwitchButton /></div>
               )}
             </>
           )}
@@ -83,22 +106,23 @@ export function Claim({ subject, onSubject, onSeat }: Props) {
   );
 }
 
-function AddressForm({ subject, onSubject }: { subject?: Address; onSubject: (address: Address) => void }) {
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
+type AddressFormProps = {
+  subject?: Address; text: string; error: string;
+  onText: (text: string) => void; onError: (error: string) => void; onSubject: (address: Address) => void;
+};
+
+function AddressForm({ subject, text, error, onText, onError, onSubject }: AddressFormProps) {
   const input = useRef<HTMLInputElement>(null);
   const [startOpen] = useState(() => matchMedia("(min-width: 52rem)").matches);
-  useEffect(() => { if (subject) { setText(subject); setError(""); } }, [subject]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const value = text.trim();
     if (!isAddress(value, { strict: false })) {
-      setError("Enter a full address: 0x followed by 40 letters and digits.");
+      onError("Enter 0x followed by 40 hexadecimal digits (0–9, a–f).");
       input.current?.focus();
       return;
     }
-    setError("");
     onSubject(getAddress(value));
   };
 
@@ -111,7 +135,7 @@ function AddressForm({ subject, onSubject }: { subject?: Address; onSubject: (ad
             ref={input} id="address" name="address" type="text" value={text} placeholder="0x…"
             autoComplete="off" autoCapitalize="off" spellCheck={false}
             aria-invalid={!!error} aria-describedby={error ? "address-error" : undefined}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => onText(event.target.value)}
           />
           <button type="submit" className="btn">Check address</button>
         </div>
@@ -137,10 +161,10 @@ function AddressForm({ subject, onSubject }: { subject?: Address; onSubject: (ad
 }
 
 type PoolProps = {
-  pool: ClaimPool; account: Address; proof?: Hex[]; claimed?: boolean; failed: boolean; canSign: boolean; onSeat: (seatId: number) => void;
+  pool: ClaimPool; account: Address; proof?: Hex[]; claimed?: boolean; failed: boolean; testOnly: boolean; canSign: boolean; onSeat: (seatId: number) => void;
 };
 
-function PoolClaim({ pool, account, proof, claimed, failed, canSign, onSeat }: PoolProps) {
+function PoolClaim({ pool, account, proof, claimed, failed, testOnly, canSign, onSeat }: PoolProps) {
   const { data: totals } = useTotals();
   const refresh = useRefreshChain();
   const { state, run } = useTransaction();
@@ -148,6 +172,12 @@ function PoolClaim({ pool, account, proof, claimed, failed, canSign, onSeat }: P
   const name = POOL_NAME[pool];
   const root = pool === "individual" ? totals?.individualsRoot : totals?.orgsRoot;
   const verified = proof && root ? same(proofRoot(account, proof), root) : undefined;
+
+  const status = !proof ? "Not on this list"
+    : claimed ? "Already claimed"
+    : claimed === undefined ? (failed ? "Status unknown" : "Checking…")
+    : !testOnly ? "Ready to claim"
+    : verified ? "Proof verified" : verified === undefined ? "Proof not checked yet" : "Proof does not match";
 
   const claim = () =>
     run(
@@ -169,7 +199,7 @@ function PoolClaim({ pool, account, proof, claimed, failed, canSign, onSeat }: P
     <div className="pool-claim" data-testid={`claim-${pool}`}>
       <div className="pool-claim-head">
         <h4>{name} seat</h4>
-        <span>{!proof ? "Not on this list" : claimed ? "Already claimed" : claimed === false ? "Ready to claim" : failed ? "Status unknown" : "Checking…"}</span>
+        <span>{status}</span>
       </div>
       {proof && (
         <details>

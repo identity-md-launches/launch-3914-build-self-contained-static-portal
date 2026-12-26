@@ -1,5 +1,6 @@
 // Interaction checks on the built export (dist/), in Chromium.
 //   node tests/e2e.mjs live   reads the real contracts through the public RPC, read only
+//   node tests/e2e.mjs wallet connects a test wallet that never signs: networks, failed reads, small screens
 //   node tests/e2e.mjs fork   signs claims, an anchor and an exit against a local Anvil fork of Sepolia
 // Needs `npx playwright install chromium`; `fork` also needs Foundry's `anvil` on PATH.
 // Screenshots go to E2E_SHOTS when it is set.
@@ -51,6 +52,229 @@ function watch(page) {
   return seen;
 }
 
+/** Announces one EIP-6963 wallet in the page; the context's __wallet binding answers its requests. */
+async function announceWallet(context) {
+  await context.addInitScript(() => {
+    const listeners = {};
+    const provider = {
+      async request(args) {
+        const reply = await window.__wallet({ method: args.method, params: args.params ?? [] });
+        if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code, data: reply.error.data });
+        if (reply.chain) (listeners.chainChanged ?? []).forEach((listener) => listener(reply.chain));
+        return reply.result;
+      },
+      on(event, listener) { (listeners[event] ??= []).push(listener); },
+      removeListener(event, listener) { listeners[event] = (listeners[event] ?? []).filter((item) => item !== listener); },
+    };
+    const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3Cpath fill='%23080' d='M0 0h1v1H0z'/%3E%3C/svg%3E";
+    const detail = Object.freeze({ info: { uuid: "0d1f3a52-0000-4000-8000-000000000001", name: "Test Wallet", rdns: "test.wallet", icon }, provider });
+    const announce = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
+    window.addEventListener("eip6963:requestProvider", announce);
+    announce();
+  });
+}
+
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
+
+/** Each step gets its own visitor: a fresh context, and a wallet that connects and switches but never signs. */
+async function wallets() {
+  const visit = async (options, work) => {
+    const { chainId = "0xaa36a7", width = 390, announce = true, userAgent } = options;
+    const context = await browser.newContext({ viewport: { width, height: 844 }, userAgent });
+    const wallet = { chainId, declineSwitch: false, declineConnect: false, readsFail: false };
+    if (announce) {
+      await context.exposeBinding("__wallet", (_source, { method, params }) => {
+        if (method === "eth_requestAccounts" && wallet.declineConnect) return { error: { code: 4001, message: "User rejected the request." } };
+        if (method === "eth_requestAccounts" || method === "eth_accounts") return { result: [HOLDER] };
+        if (method === "eth_chainId") return { result: wallet.chainId };
+        if (method === "wallet_switchEthereumChain") {
+          if (wallet.declineSwitch) return { error: { code: 4001, message: "User rejected the request." } };
+          wallet.chainId = params[0].chainId;
+          return { result: null, chain: wallet.chainId };
+        }
+        return { error: { code: 4200, message: "Unsupported" } }; // reads fall back to the public RPC
+      });
+      await announceWallet(context);
+    }
+    await context.route(`${PUBLIC_RPC}/**`, (route) => {
+      if (!wallet.readsFail) return route.continue();
+      const { id } = JSON.parse(route.request().postData());
+      return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: "unavailable" } }) });
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    try { await page.goto(URL_); await work(page, wallet); } finally { await context.close(); }
+  };
+  const connect = async (page) => {
+    await page.getByRole("button", { name: "Connect to claim" }).click();
+    await page.getByRole("button", { name: "Test Wallet" }).click();
+    await page.getByRole("button", { name: "Disconnect" }).waitFor();
+  };
+  const claims = (page) => page.getByRole("button", { name: /^Claim (individual|organisation) seat$/ });
+  const ready = (page) => page.waitForFunction(() => [...document.querySelectorAll(".pool-claim button")].filter((button) => /^Claim/.test(button.textContent)).length === 2, null, { timeout: 40_000 });
+  const check = async (page, address) => {
+    await page.getByLabel("Ethereum address").fill(address);
+    await page.getByRole("button", { name: "Check address" }).click();
+  };
+  const settled = async (page, selector) => {
+    // Smooth scrolling: wait for the position to hold.
+    let last;
+    for (let same = 0; same < 4;) {
+      await page.waitForTimeout(100);
+      const top = await page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
+      same = top === last ? same + 1 : 0;
+      last = top;
+    }
+    return last;
+  };
+
+  const jobs = [];
+  const queue = (...job) => jobs.push(job);
+
+  for (const width of [320, 390, 1440]) {
+    queue(`opening the receipt's own check keeps the page at ${width}`, () => visit({ width, announce: false }, async (page) => {
+      await page.getByText("Check it yourself").click();
+      const json = page.locator("#seat pre").last();
+      await json.waitFor();
+      assert.equal(await overflow(page), 0);
+      assert.equal(await page.evaluate(() => innerWidth), width);
+      assert.ok(await json.evaluate((node) => node.scrollWidth > node.clientWidth), "the JSON scrolls inside its own box");
+      await json.scrollIntoViewIfNeeded();
+      await shot(page, `receipt-open-${width}`);
+    }));
+  }
+  for (const width of [320, 390]) {
+    queue(`the wrong network fits at ${width}, and a declined switch says what to do`, () => visit({ width, chainId: "0x1" }, async (page, wallet) => {
+      await connect(page);
+      await page.getByText("(resolves to the on-chain root)").nth(1).waitFor();
+      await page.locator("#claim").getByRole("button", { name: "Switch to Sepolia" }).waitFor();
+      assert.equal(await overflow(page), 0);
+      wallet.declineSwitch = true;
+      for (const [where, name] of [[".bar", "header"], ["#claim", "claim"]]) {
+        await page.locator(where).getByRole("button", { name: "Switch to Sepolia" }).click();
+        const message = page.locator(where).getByText("The wallet did not switch. Choose Sepolia in the wallet.");
+        await message.waitFor();
+        const [text, button] = [await message.boundingBox(), await page.locator(where).getByRole("button", { name: "Switch to Sepolia" }).boundingBox()];
+        assert.ok(text.height > 14 && text.width > 100, `the ${name} message is ${text.width}×${text.height}`);
+        assert.ok(text.y >= button.y + button.height, "the message is below the control");
+        assert.equal(await overflow(page), 0);
+        await shot(page, `switch-declined-${name}-${width}`);
+      }
+      wallet.declineSwitch = false;
+      await page.locator("#claim").getByRole("button", { name: "Switch to Sepolia" }).click();
+      await ready(page);
+    }));
+  }
+  for (const width of [320, 390]) {
+    queue(`headings land below the connected header at ${width}`, () => visit({ width }, async (page) => {
+      await connect(page);
+      await page.getByRole("link", { name: "Claim a seat" }).click();
+      const bar = () => page.locator(".bar").evaluate((node) => node.getBoundingClientRect().bottom);
+      assert.ok(await settled(page, "#claim-title") >= await bar(), "claim title");
+      await shot(page, `claim-heading-${width}`);
+      await page.locator(".foot").getByRole("link", { name: "Seat record" }).click();
+      assert.ok(await settled(page, "#seat-title") >= await bar(), "seat title");
+    }));
+  }
+  queue("editing or refusing an address withdraws the previous result", () => visit({}, async (page) => {
+    await connect(page);
+    await ready(page);
+    await page.getByLabel("Ethereum address").fill("0x12");
+    assert.equal(await claims(page).count(), 0);
+    await check(page, "0x1234");
+    await page.getByText("Enter 0x followed by 40 hexadecimal digits (0–9, a–f).").waitFor();
+    await page.getByText("Check the address to see its claims.").waitFor();
+    assert.equal(await claims(page).count(), 0);
+    assert.equal(await page.getByText("On both lists").count(), 0);
+    await shot(page, "claim-unchecked-390");
+    await page.getByRole("button", { name: "Show my wallet" }).click();
+    assert.equal(await page.getByLabel("Ethereum address").inputValue(), HOLDER);
+    assert.equal(await claims(page).count(), 2);
+  }));
+  queue("a failed refresh withdraws claims and holder actions until a read succeeds", () => visit({}, async (page, wallet) => {
+    await connect(page);
+    await ready(page);
+    const anchor = page.getByRole("button", { name: "Anchor pointer" });
+    const exit = page.locator(".exit-row button");
+    await anchor.waitFor();
+    wallet.readsFail = true;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Unable to read claim status.").waitFor({ timeout: 60_000 });
+    assert.equal(await page.getByText("Ready to claim").count(), 0);
+    assert.equal(await page.getByText("Status unknown").count(), 2);
+    assert.equal(await claims(page).count(), 0);
+    await page.locator("#seat").getByRole("alert").waitFor({ timeout: 60_000 });
+    await page.locator("#seat").getByText("Last loaded seat record").waitFor();
+    assert.ok(await anchor.isDisabled() && await exit.isDisabled());
+    await page.locator("#seat").getByRole("alert").scrollIntoViewIfNeeded();
+    await shot(page, "seat-stale-390");
+    wallet.readsFail = false;
+    await page.locator("#seat").getByRole("alert").getByRole("button").click();
+    await page.waitForFunction(() => !document.querySelector("#seat [role=alert]"), null, { timeout: 40_000 });
+    assert.ok(await anchor.isEnabled() && await exit.isEnabled());
+    await page.locator("#claim").getByRole("button", { name: "Try again" }).click();
+    await ready(page);
+  }));
+  queue("a phone lists a wallet that announces itself", () => visit({ userAgent: IPHONE }, async (page) => {
+    await page.getByRole("button", { name: "Connect to claim" }).click();
+    assert.equal(await page.getByRole("button", { name: "Test Wallet" }).count(), 1);
+    assert.equal(await page.getByRole("link", { name: /^Open in/ }).count(), 0);
+    await page.getByRole("button", { name: "Test Wallet" }).click();
+    await ready(page);
+  }));
+  queue("each synthetic entry is named as one, and the Zeroth holder is not", () => visit({ announce: false }, async (page) => {
+    await page.getByText("Addresses on the Sepolia test lists").click();
+    const rows = page.locator(".listed-row");
+    assert.equal(await rows.count(), 7);
+    for (let index = 0; index < 7; index++) {
+      await rows.nth(index).click();
+      const holder = /Zeroth holder/.test(await rows.nth(index).innerText());
+      await page.locator(".pool-claim-head").getByText(holder ? "Ready to claim" : "Proof verified").first().waitFor();
+      assert.equal(await page.getByText("Test address only. The proof is valid, but this wallet has no published key.").count(), holder ? 0 : 1);
+      assert.equal(await page.getByRole("button", { name: "Connect this wallet to claim" }).count(), holder ? 1 : 0);
+    }
+    await page.locator(".result").first().scrollIntoViewIfNeeded();
+    await shot(page, "synthetic-390");
+  }));
+  queue("a cancelled Connect to claim does not move a later seat connection", () => visit({}, async (page, wallet) => {
+    wallet.declineConnect = true;
+    await page.getByRole("button", { name: "Connect to claim" }).click();
+    await page.getByRole("button", { name: "Test Wallet" }).click();
+    await page.getByText("The wallet declined the connection.").waitFor();
+    await page.getByRole("button", { name: "Close" }).click();
+    wallet.declineConnect = false;
+    await page.locator(".foot").getByRole("link", { name: "Seat record" }).click();
+    await page.getByRole("button", { name: "Connect holder wallet" }).click();
+    await page.getByRole("button", { name: "Test Wallet" }).click();
+    await page.getByRole("button", { name: "Disconnect" }).waitFor();
+    await ready(page);
+    const top = await settled(page, "#seat-title");
+    assert.ok(top >= 0 && top < 844, `#seat-title is at ${top}`);
+  }));
+  queue("Connect to claim still arrives at the claim form", () => visit({}, async (page) => {
+    await connect(page);
+    const top = await settled(page, "#claim-title");
+    assert.ok(top >= 0 && top < 300, `#claim-title is at ${top}`);
+  }));
+  queue("Show my wallet is there for any other address, listed or not", () => visit({}, async (page) => {
+    await connect(page);
+    await ready(page);
+    for (const other of [LISTED_ORG, "0x0000000000000000000000000000000000000001"]) {
+      await check(page, other);
+      const back = page.getByRole("button", { name: "Show my wallet" });
+      assert.equal(await back.count(), 1);
+      assert.ok(await page.locator("#claim").getByText(/onnected as 0x293a/).isVisible());
+      await shot(page, `other-address-${other.slice(-4)}-390`);
+      await back.click();
+      assert.equal(await claims(page).count(), 2);
+    }
+  }));
+
+  // Every step has its own context, so a few can run side by side.
+  const worker = async () => { for (let job; (job = jobs.shift());) await step(...job); };
+  await Promise.all(Array.from({ length: 4 }, worker));
+}
+
 async function live() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const seen = watch(page);
@@ -69,7 +293,7 @@ async function live() {
   await step("an invalid address is refused with focus on the field", async () => {
     await page.getByLabel("Ethereum address").fill("0x1234");
     await page.getByRole("button", { name: "Check address" }).click();
-    await page.getByText("Enter a full address").waitFor();
+    await page.getByText("Enter 0x followed by 40 hexadecimal digits").waitFor();
     assert.equal(await page.evaluate(() => document.activeElement.id), "address");
   });
   await step("the holder address matches both lists and its proofs resolve to the live roots", async () => {
@@ -126,7 +350,7 @@ async function live() {
     await offline.close();
   });
   await step("a phone is offered each wallet's own browser", async () => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1" });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: IPHONE });
     const phone = await context.newPage();
     await phone.goto(URL_);
     await phone.getByRole("button", { name: "Connect to claim" }).click();
@@ -165,24 +389,7 @@ async function fork() {
     }
     return rpc(method, params);
   });
-  await context.addInitScript(() => {
-    const listeners = {};
-    const provider = {
-      async request(args) {
-        const reply = await window.__wallet({ method: args.method, params: args.params ?? [] });
-        if (reply.error) throw Object.assign(new Error(reply.error.message), { code: reply.error.code, data: reply.error.data });
-        if (reply.chain) (listeners.chainChanged ?? []).forEach((listener) => listener(reply.chain));
-        return reply.result;
-      },
-      on(event, listener) { (listeners[event] ??= []).push(listener); },
-      removeListener(event, listener) { listeners[event] = (listeners[event] ?? []).filter((item) => item !== listener); },
-    };
-    const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3Cpath fill='%23080' d='M0 0h1v1H0z'/%3E%3C/svg%3E";
-    const detail = Object.freeze({ info: { uuid: "0d1f3a52-0000-4000-8000-000000000001", name: "Test Wallet", rdns: "test.wallet", icon }, provider });
-    const announce = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail }));
-    window.addEventListener("eip6963:requestProvider", announce);
-    announce();
-  });
+  await announceWallet(context);
   await context.route(`${PUBLIC_RPC}/**`, async (route) => {
     const reply = await fetch(`http://127.0.0.1:${PORT}`, { method: "POST", headers: { "content-type": "application/json" }, body: route.request().postData() });
     await route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: await reply.text() });
@@ -300,7 +507,7 @@ async function fork() {
   });
 }
 
-try { await (mode === "fork" ? fork() : live()); }
+try { await { live, wallet: wallets, fork }[mode](); }
 catch (error) { failed++; console.log(`FAIL  ${error.message}`); }
 finally {
   await browser.close();

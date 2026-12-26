@@ -6,8 +6,12 @@ import { shortAddress } from "../lib/format";
 import { OPEN_IN, isMobileBrowser } from "./open-in";
 import { WALLET_ICONS } from "./wallet-icons";
 
-type WalletContextValue = { openSheet: () => void };
-const WalletContext = createContext<WalletContextValue>({ openSheet: () => {} });
+type WalletContextValue = {
+  openSheet: () => void;
+  /** Opens the sheet and runs `then` once a wallet connects from it. Dismissing the sheet drops `then`. */
+  connectThen: (then: () => void) => void;
+};
+const WalletContext = createContext<WalletContextValue>({ openSheet: () => {}, connectThen: () => {} });
 export const useWalletSheet = () => useContext(WalletContext);
 
 /** Restores only the wallet used last, so opening the page never loads a wallet SDK nobody asked for. */
@@ -36,29 +40,37 @@ function useReconnectRecent() {
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   useReconnectRecent();
-  const openSheet = useCallback(() => setOpen(true), []);
-  const close = useCallback(() => setOpen(false), []);
-  const value = useMemo(() => ({ openSheet }), [openSheet]);
+  const next = useRef<() => void>(undefined);
+  const connectThen = useCallback((then?: () => void) => { next.current = then; setOpen(true); }, []);
+  const openSheet = useCallback(() => connectThen(), [connectThen]);
+  const close = useCallback(() => { next.current = undefined; setOpen(false); }, []);
+  const connected = useCallback(() => { next.current?.(); next.current = undefined; }, []);
+  const value = useMemo(() => ({ openSheet, connectThen }), [openSheet, connectThen]);
   return (
     <WalletContext value={value}>
       {children}
-      {open && <ConnectSheet onClose={close} />}
+      {open && <ConnectSheet onClose={close} onConnected={connected} />}
     </WalletContext>
   );
 }
 
-function ConnectSheet({ onClose }: { onClose: () => void }) {
+function ConnectSheet({ onClose, onConnected }: { onClose: () => void; onConnected: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const mobile = isMobileBrowser();
   const { isConnected } = useConnection();
   const connectors = useConnectors();
   const { mutate: connect, isPending, variables, error } = useConnect();
 
   // showModal gives the focus trap, the inert background, Escape and focus return.
   useEffect(() => { dialog.current?.showModal(); }, []);
-  useEffect(() => { if (isConnected) dialog.current?.close(); }, [isConnected]);
+  useEffect(() => {
+    if (!isConnected) return;
+    dialog.current?.close();
+    onConnected();
+  }, [isConnected, onConnected]);
 
   const named = connectors.some((item) => item.type === "injected" && item.id !== "injected");
+  // A phone browser that announces a wallet (EIP-6963) can use it here; the others get the open-in links.
+  const mobile = isMobileBrowser() && !named;
   const hasInjected = typeof (window as { ethereum?: unknown }).ethereum !== "undefined";
   const rows = [...connectors.filter((item) => item.type === "injected"), ...connectors.filter((item) => item.type !== "injected")]
     .filter((item) => !(item.id === "injected" && (named || !hasInjected)))
@@ -139,11 +151,11 @@ export function ConnectControl() {
 export function SwitchButton() {
   const { mutate: switchChain, isPending, isError } = useSwitchChain();
   return (
-    <>
+    <div className="switch">
       <button type="button" className="btn btn-primary" disabled={isPending} onClick={() => switchChain({ chainId: sepolia.id })}>
         {isPending ? "Switching…" : "Switch to Sepolia"}
       </button>
-      <span className="visually-hidden" role="status">{isError ? "The wallet did not switch. Choose Sepolia in the wallet." : ""}</span>
-    </>
+      <p className={isError ? "switch-error" : "visually-hidden"} role="status">{isError ? "The wallet did not switch. Choose Sepolia in the wallet." : ""}</p>
+    </div>
   );
 }

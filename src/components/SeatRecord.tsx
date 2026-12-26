@@ -15,23 +15,26 @@ type Props = { seatId: number; onSeat: (seatId: number) => void; subject?: Addre
 
 export function SeatRecord({ seatId, onSeat, subject, held }: Props) {
   const { data: seat, isError, isPending, refetch } = useSeat(seatId);
+  const stale = isError && !!seat;
   return (
     <section id="seat" className="panel" aria-labelledby="seat-title">
       <h2 id="seat-title">Seat record, anchor and receipt</h2>
       <SeatPicker seatId={seatId} onSeat={onSeat} subject={subject} held={held} />
       <div className="split">
         <div>
+          {isError && (
+            <div className="notice notice-error" role="alert">
+              <p>Unable to load seat {seatId}. Check your connection and try again.</p>
+              <button type="button" className="btn" onClick={() => refetch()}>Load seat {seatId}</button>
+            </div>
+          )}
+          {stale && <h3 className="stale">Last loaded seat record</h3>}
           {seat ? <SeatView seatId={seatId} seat={seat} />
-            : isError ? (
-              <div className="notice notice-error" role="alert">
-                <p>Unable to load seat {seatId}. Check your connection and try again.</p>
-                <button type="button" className="btn" onClick={() => refetch()}>Load seat {seatId}</button>
-              </div>
-            ) : isPending && <div className="seat-art seat-art-empty">Loading seat {seatId}…</div>}
+            : isPending && <div className="seat-art seat-art-empty">Loading seat {seatId}…</div>}
         </div>
         <div className="stack">
-          <HolderActions key={seatId} seatId={seatId} seat={seat} onPin={() => onSeat(seatId)} />
-          {seat && !seat.exited && <ReceiptView seatId={seatId} seat={seat} />}
+          <HolderActions key={seatId} seatId={seatId} seat={seat} stale={stale} onPin={() => onSeat(seatId)} />
+          {seat && !seat.exited && <ReceiptView seatId={seatId} seat={seat} stale={stale} />}
         </div>
       </div>
     </section>
@@ -110,7 +113,7 @@ function SeatView({ seatId, seat }: { seatId: number; seat: Seat }) {
   );
 }
 
-function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; onPin: () => void }) {
+function HolderActions({ seatId, seat, stale, onPin }: { seatId: number; seat?: Seat; stale: boolean; onPin: () => void }) {
   const { address, isConnected, chainId } = useConnection();
   const { openSheet } = useWalletSheet();
   const refresh = useRefreshChain();
@@ -123,7 +126,7 @@ function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; o
   const bytes = byteLength(pointer.trim());
   const isHolder = !!seat && !seat.exited && same(address, seat.holder);
   const ready = isHolder && chainId === sepolia.id;
-  const busy = isBusy(anchor.state) || isBusy(exit.state);
+  const blocked = stale || isBusy(anchor.state) || isBusy(exit.state);
   const settle = () => { void refresh(); setTimeout(refresh, 5_000); };
 
   const submit = (event: FormEvent) => {
@@ -153,6 +156,7 @@ function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; o
       <h3>Anchor or exit</h3>
       {ready ? (
         <>
+          {stale && <p>You can anchor or exit once seat {seatId} loads again.</p>}
           <form onSubmit={submit} noValidate>
             <label htmlFor="pointer">Pointer</label>
             <div className="field-row">
@@ -160,13 +164,13 @@ function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; o
                 autoComplete="off" autoCapitalize="off" spellCheck={false}
                 aria-invalid={!!error} aria-describedby={error ? "pointer-error pointer-hint" : "pointer-hint"}
                 onChange={(event) => { setPointer(event.target.value); setError(""); }} />
-              <button type="submit" className="btn btn-primary" disabled={busy}>{isBusy(anchor.state) ? "Anchoring…" : "Anchor pointer"}</button>
+              <button type="submit" className="btn btn-primary" disabled={blocked}>{isBusy(anchor.state) ? "Anchoring…" : "Anchor pointer"}</button>
             </div>
             {error && <p id="pointer-error" className="field-error">{error}</p>}
             <p id="pointer-hint" className="muted"><span className={bytes > MAX_POINTER_BYTES ? "over" : undefined}>{bytes} of {MAX_POINTER_BYTES} bytes.</span> Public and permanent, even after you exit. Never anchor a secret.</p>
           </form>
           <div className="exit-row">
-            <button type="button" className="btn" disabled={busy} onClick={() => dialog.current?.showModal()}>{isBusy(exit.state) ? "Exiting…" : `Exit seat ${seatId}`}</button>
+            <button type="button" className="btn" disabled={blocked} onClick={() => dialog.current?.showModal()}>{isBusy(exit.state) ? "Exiting…" : `Exit seat ${seatId}`}</button>
           </div>
           <dialog ref={dialog} className="sheet" aria-labelledby="exit-title">
             <div className="sheet-body">
@@ -174,7 +178,7 @@ function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; o
               <p>This burns the seat permanently. You cannot undo it, and you cannot claim from the same pool again. Anchored pointers stay public.</p>
               <div className="actions">
                 <button type="button" className="btn" onClick={() => dialog.current?.close()}>Keep seat</button>
-                <button type="button" className="btn btn-danger" onClick={confirmExit}>Exit seat {seatId}</button>
+                <button type="button" className="btn btn-danger" disabled={blocked} onClick={confirmExit}>Exit seat {seatId}</button>
               </div>
             </div>
           </dialog>
@@ -189,7 +193,7 @@ function HolderActions({ seatId, seat, onPin }: { seatId: number; seat?: Seat; o
   );
 }
 
-function ReceiptView({ seatId, seat }: { seatId: number; seat: Extract<Seat, { exited: false }> }) {
+function ReceiptView({ seatId, seat, stale }: { seatId: number; seat: Extract<Seat, { exited: false }>; stale: boolean }) {
   const receipt = useMemo(() => {
     try { return buildReceipt({ seatId, holder: seat.holder, tokenUri: seat.tokenUri, pointers: seat.pointers }); } catch { return undefined; }
   }, [seatId, seat]);
@@ -199,6 +203,7 @@ function ReceiptView({ seatId, seat }: { seatId: number; seat: Extract<Seat, { e
     <div>
       <h3>SHA-256 receipt</h3>
       <p>Hashed in your browser from what the registry returned. The same seat state always gives the same hash.</p>
+      {stale && <p className="notice">This receipt covers the last loaded record. The seat may have changed since.</p>}
       <div className="root">
         <div className="root-head"><span>Seat record</span><Copy value={receipt.recordHash} what="seat record SHA-256" /></div>
         <code className="hash" data-testid="record-hash">{receipt.recordHash}</code>

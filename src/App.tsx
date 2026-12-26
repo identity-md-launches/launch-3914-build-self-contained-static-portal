@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { useConnection } from "wagmi";
 import { Claim } from "./components/Claim";
@@ -18,8 +18,23 @@ const SECTIONS = [
   { href: "#seat", label: "Seat record" },
 ];
 
+/** The sticky header wraps on phones, so anchored headings clear its real height, not a guess. */
+function useBarHeight(...changes: unknown[]) {
+  const bar = useRef<HTMLElement>(null);
+  const measure = () => document.documentElement.style.setProperty("--bar-height", `${bar.current?.offsetHeight ?? 0}px`);
+  // At once when the wallet controls change, because connecting may scroll in the same turn.
+  useLayoutEffect(measure, changes);
+  useEffect(() => {
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar.current!, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return bar;
+}
+
 export function App() {
-  const { address } = useConnection();
+  const { address, chainId } = useConnection();
+  const bar = useBarHeight(address, chainId);
   const [subject, setSubject] = useState<Address>();
   const [chosenSeat, setChosenSeat] = useState<number>();
 
@@ -42,7 +57,7 @@ export function App() {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <header className="bar">
+      <header className="bar" ref={bar}>
         <div className="bar-in">
           <a className="brand" href="#top"><img src="./favicon.svg" width={36} height={36} alt="" />D@ Homecoming</a>
           <nav className="bar-nav" aria-label="Sections">{SECTIONS.map((item) => <a key={item.href} href={item.href}>{item.label}</a>)}</nav>

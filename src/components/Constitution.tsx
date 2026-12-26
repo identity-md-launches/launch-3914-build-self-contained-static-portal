@@ -42,7 +42,7 @@ export function Constitution() {
       </Article>
 
       <Article title="No pooled treasury" keeper="contract">
-        <p>There is no shared wallet, no token, no transfer tax and no administrator. The contracts have no function that accepts or pays out funds. You pay only the network’s gas.</p>
+        <p>Each seat is a non-transferable ERC-721. There is no ERC-20 token, shared wallet, transfer tax or administrator. The contracts have no function that accepts or pays out funds. You pay only the network’s gas.</p>
       </Article>
     </section>
   );

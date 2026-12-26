@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { useConnection } from "wagmi";
 import { count } from "../lib/format";
 import { useTotals } from "../lib/queries";
@@ -8,14 +7,8 @@ import { SeatPlan } from "./SeatPlan";
 export function Hero() {
   const { data, isError } = useTotals();
   const { isConnected } = useConnection();
-  const { openSheet } = useWalletSheet();
-  const claimAfterConnect = useRef(false);
-
-  useEffect(() => {
-    if (!isConnected || !claimAfterConnect.current) return;
-    claimAfterConnect.current = false;
-    document.getElementById("claim")?.scrollIntoView();
-  }, [isConnected]);
+  const { connectThen } = useWalletSheet();
+  const goToClaim = () => document.getElementById("claim")?.scrollIntoView();
 
   return (
     <section className="hero" aria-labelledby="hero-title">
@@ -25,7 +18,7 @@ export function Hero() {
         <div className="actions">
           {isConnected
             ? <a className="btn btn-primary" href="#claim">Claim a seat</a>
-            : <button type="button" className="btn btn-primary" onClick={() => { claimAfterConnect.current = true; openSheet(); }}>Connect to claim</button>}
+            : <button type="button" className="btn btn-primary" onClick={() => connectThen(goToClaim)}>Connect to claim</button>}
           <a className="btn" href="#check">Check an address</a>
         </div>
       </div>

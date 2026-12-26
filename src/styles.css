@@ -48,7 +48,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { background: var(--color-bg-page); -webkit-text-size-adjust: 100%; scroll-padding-top: 5rem; }
+html { background: var(--color-bg-page); -webkit-text-size-adjust: 100%; scroll-padding-block-start: calc(var(--bar-height, 4rem) + var(--space-4)); }
 body {
   margin: 0; color: var(--color-text); font: var(--text-body) / 1.55 var(--font-body);
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
@@ -73,8 +73,9 @@ main:focus { outline: none; }
 .muted { color: var(--color-text-muted); font-size: var(--text-small); }
 .small { font-size: var(--text-small); }
 .measure { max-width: 65ch; }
-.stack { display: grid; gap: var(--space-8); align-content: start; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); align-content: start; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[hidden] { display: none !important; }
 .skip { position: absolute; inset-inline-start: var(--space-4); inset-block-start: -6rem; z-index: 20; padding: var(--space-3) var(--space-4); background: var(--color-bg-field); border: var(--border); }
 .skip:focus { inset-block-start: var(--space-2); }
 
@@ -88,6 +89,8 @@ main:focus { outline: none; }
 .bar-nav a { padding-inline: var(--space-3); text-decoration: none; }
 .connected { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .connected-address { font-family: var(--font-code); font-size: var(--text-small); }
+.connected .switch { display: contents; }
+.connected .switch-error { order: 1; flex: 1 0 100%; contain: inline-size; margin: 0; }
 
 /* Controls */
 .btn {
@@ -115,6 +118,10 @@ summary { width: fit-content; min-height: 2.75rem; padding-block: var(--space-2)
 .notice-error { border-color: var(--color-danger); background: var(--color-danger-bg); }
 .notice-ok { border-color: var(--color-success); background: var(--color-success-bg); }
 .notice .btn { margin-block-start: var(--space-2); }
+/* The idle status is clipped but still a box: anchor it here, so it cannot widen the page. */
+.switch { position: relative; }
+.switch .visually-hidden { inset-block-start: 0; inset-inline-start: 0; }
+.switch-error { margin-block-start: var(--space-3); color: var(--color-danger); font-weight: 700; }
 
 /* Page blocks */
 main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); padding-block: var(--space-6) var(--space-12); }
@@ -174,8 +181,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12
 .rungs dt code { color: var(--color-text); font-weight: 700; }
 
 /* Claim */
-.result, .stack > div { display: grid; gap: var(--space-3); align-content: start; justify-items: start; }
-.result > *, .stack > div > :not(.btn, .sheet) { width: 100%; }
+.result, .stack > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; justify-items: start; }
+.result > *, .stack > div > :not(.btn, .sheet) { width: 100%; min-width: 0; }
 .result > .btn { width: auto; }
 .result h3, .stack h3 { margin-block-end: 0; }
 .pool-claim { display: grid; gap: var(--space-2); justify-items: start; padding-block: var(--space-3); border-block-start: 1px solid var(--color-rule-soft); }
@@ -193,6 +200,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12
 .seat-art { display: block; width: 100%; max-width: 35rem; height: auto; aspect-ratio: 360 / 224; outline: 1px solid rgb(0 0 0 / 0.1); }
 .seat-art-empty { display: grid; place-items: center; padding: var(--space-6); background: var(--color-bg-page); text-align: center; }
 .seat-art-empty + h3 { margin-block-start: var(--space-6); }
+.notice + .stale { margin-block-start: var(--space-6); }
 .facts { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-8); margin-block: var(--space-4) var(--space-12); }
 .facts dt { color: var(--color-text-muted); font-size: var(--text-small); }
 .pointers { display: grid; gap: var(--space-2); padding-inline-start: 1.5rem; list-style: decimal; }

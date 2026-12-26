@@ -48,7 +48,8 @@ Weights are 400 and 700. `--font-code` is for addresses, hashes, function names 
 - Spacing uses `--space-1` to `--space-12` (0.25 to 3rem). Sections are 3rem apart.
 - Content is at most 75rem wide with a 1rem gutter that respects safe areas.
 - `.split` is the two-column primitive: one column below 52rem, two above.
-- `scroll-padding-top` keeps anchored headings clear of the sticky header.
+- `scroll-padding-block-start` keeps anchored headings clear of the sticky header. `useBarHeight` in `src/App.tsx` sets `--bar-height` from the rendered header, which wraps on phones, and the padding adds `--space-4`.
+- Grid columns that can hold hashes, code or JSON are `minmax(0, 1fr)`. Long code scrolls inside its own `pre`, never the page.
 
 | Width | Change |
 | --- | --- |
@@ -78,17 +79,19 @@ Corners are square. Borders are 2px ink. Dashed borders mean an open slot. The f
 | Panel | `.panel`, `.section-head` | One per task. The constitution is deliberately unboxed and uses `.article` rows. |
 | Field | `label`, `input`, `.field-row`, `.field-error` | Visible label, error beneath, focus moves to the invalid address or pointer field. |
 | Notice | `.notice`, `-error`, `-ok` | Tinted, with a 4px start border. |
+| Claim result | `Claim.tsx` | Answers only the address in the field. While the field differs it says "Check the address to see its claims" and hides the claims. Synthetic list entries read "Proof verified", never "Ready to claim". |
+| Network switch | `SwitchButton`, `.switch`, `.switch-error` | A declined switch shows the manual step in red under the button that was pressed. |
 | Hash | `.root`, `.hash`, `Copy.tsx` | Full value on even lines with a copy button. |
 | Seat plan | `SeatPlan.tsx` | Takes `totals`; has a full text alternative. |
 | Transaction status | `TxStatus.tsx`, `useTransaction.ts` | Checking, signing, pending, confirmed, unconfirmed, failed. The live region stays mounted. |
-| Wallet sheet | `wallet/Wallet.tsx` | Native `dialog`, 48px rows. The header control reads Connect, Switch to Sepolia, or the address with Disconnect. |
+| Wallet sheet | `wallet/Wallet.tsx` | Native `dialog`, 48px rows. Lists announced wallets on every device; a phone with none gets the open-in links. The header control reads Connect, Switch to Sepolia, or the address with Disconnect. |
 | Confirmation | `.sheet` in `SeatRecord.tsx` | Required before anything irreversible. The button repeats the consequence. |
 
 Every control shows a 3px cobalt ring on `:focus-visible`. Hover styles apply only where hover exists. Transitions and smooth scrolling run only when reduced motion is not requested.
 
 ## Do's and Don'ts
 
-- Do show a dash or "Not loaded" when a read fails. Never show a guessed or sample number.
+- Do show a dash or "Not loaded" when a read fails. Never show a guessed or sample number. A seat kept on screen after a failed refresh is headed "Last loaded seat record", and nothing that depends on a failed read can be signed.
 - Do say whether the contracts enforce a rule or the union keeps it.
 - Do use one filled orange button per task.
 - Don't add labels above headings, web fonts, gradients, rounded corners or blurred shadows.

@@ -1,6 +1,6 @@
 # Sovereign D@ Homecoming portal
 
-A static site for the Sovereign D@ seats on the Sepolia testnet (chain 11155111). It reads the two live contracts, claims a seat with the embedded Merkle proofs, anchors a pointer, exits a seat, and hashes a seat receipt in the browser. There is no backend, token, swap, CDN or tracker.
+A static site for the Sovereign D@ seats on the Sepolia testnet (chain 11155111). It reads the two live contracts, claims a seat with the embedded Merkle proofs, anchors a pointer, exits a seat, and hashes a seat receipt in the browser. There is no backend, ERC-20 token, swap, CDN or tracker.
 
 | Contract | Address |
 | --- | --- |
@@ -25,8 +25,9 @@ npm run build       # typecheck, then rebuild dist/
 ```sh
 npm run typecheck
 npm test                                # proofs and receipt logic
-npx playwright install chromium         # once, for the two below
+npx playwright install chromium         # once, for the three below
 npm run test:e2e -- live                # dist/ against the real contracts, read only
+npm run test:e2e -- wallet              # networks, failed reads and phone layouts; never signs
 npm run test:e2e -- fork                # claims, anchor and exit on a local Anvil fork (needs Foundry)
 ```
 
